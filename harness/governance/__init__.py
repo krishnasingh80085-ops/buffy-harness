@@ -53,6 +53,23 @@ class Governance:
             return False, detail
         return True, "allowed"
 
+    def may_act_autonomously(self, action_class: str) -> tuple[bool, str]:
+        """Gate for weight-authorized actions.
+
+        Deliberately skips the trust-tier check: a high enough attention weight is
+        the operator's standing grant of autonomy. The kill switch, RBAC and the
+        budget ceiling still apply, so autonomy can never override a stop.
+        """
+        state = self.kill_switch.read()
+        if state.paused:
+            return False, f"kill switch engaged: {state.reason or 'paused by operator'}"
+        if not self.rbac.allowed("operator", "run"):
+            return False, "operator role lacks 'run'"
+        ok, detail = self.budget.check(0.0)
+        if not ok:
+            return False, detail
+        return True, f"weight-authorized ({action_class})"
+
     def set_paused(self, paused: bool, reason: str = "", actor: str = "operator") -> KillSwitchState:
         state = self.kill_switch.set(paused, reason=reason, actor=actor)
         self.audit.append(

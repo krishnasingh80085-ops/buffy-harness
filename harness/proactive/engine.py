@@ -17,10 +17,10 @@ from harness.core.events import EventBus, bus as default_bus
 from harness.proactive.approvals import ApprovalQueue, Proposal
 from harness.proactive.sensors import (
     BudgetSensor, CalendarSensor, DiskSpaceSensor, InboxSensor, IntegrationSensor,
-    Observation, Sensor, TimerSensor,
+    Observation, Sensor, TimerSensor, WorkspaceSensor,
 )
+from harness.proactive.weights import PriorityModel
 
-COOLDOWN_SECONDS = {"info": 900, "notice": 1800, "warn": 3600, "critical": 600}
 SENSOR_TIMEOUT = 20.0
 
 
@@ -52,6 +52,7 @@ class ProactiveEngine:
         memory: Any = None,
         event_bus: EventBus | None = None,
         sensors: list[Sensor] | None = None,
+        priority: PriorityModel | None = None,
     ) -> None:
         self.config = config
         self.supervisor = supervisor
@@ -62,6 +63,11 @@ class ProactiveEngine:
         state_dir = Path(config.state_dir)
         self.state_dir = state_dir
         self.cooldown_path = state_dir / "proactive_seen.json"
+        self.priority = priority or PriorityModel(
+            state_dir / "weights.json",
+            autonomy_weight=float(getattr(config, "autonomy_weight", 6.0)),
+        )
+        watch_paths = list(getattr(config, "watch_paths", []) or [config.workspace])
         self.sensors: list[Sensor] = sensors if sensors is not None else [
             TimerSensor(state_dir / "timers.json"),
             IntegrationSensor(supervisor, state_dir / "integration_states.json"),
@@ -69,6 +75,7 @@ class ProactiveEngine:
             CalendarSensor(state_dir),
             InboxSensor(state_dir / "inbox", state_dir / "outbox"),
             DiskSpaceSensor(Path(config.workspace)),
+            WorkspaceSensor([Path(path) for path in watch_paths]),
         ]
         self._lock = asyncio.Lock()
 
@@ -117,22 +124,51 @@ class ProactiveEngine:
             seen = self._seen()
             novel: list[Observation] = []
             suppressed = 0
+            below_floor = 0
             now = time.time()
             for observation in sensed:
-                last = seen.get(observation.key, 0.0)
-                window = 0 if force else COOLDOWN_SECONDS.get(observation.severity, 1800)
-                if now - last < window:
+                # Score before the revisit check: the weight sets the cadence.
+                text = f"{observation.title} {observation.detail}"
+                current = self.priority.weight_for(
+                    observation.key, category=observation.category, text=text, touch=False
+                )
+                window = 0 if force else self.priority.cadence_seconds(current)
+                if now - seen.get(observation.key, 0.0) < window:
                     suppressed += 1
                     continue
                 seen[observation.key] = now
+                # Surviving its cadence is attention: count the touch and rescore.
+                weight = self.priority.weight_for(
+                    observation.key, category=observation.category, text=text, touch=True
+                )
+                observation.weight = weight
+                observation.category = self.priority.category_of(observation.key)
+                if self.priority.decision(weight) == "skip":
+                    below_floor += 1
+                    continue
                 novel.append(observation)
             self._remember_seen(seen)
-            stages["extract"] = {"novel": len(novel), "suppressed": suppressed}
+            self.priority.flush()
+            stages["extract"] = {
+                "novel": len(novel),
+                "suppressed": suppressed,
+                "below_weight_floor": below_floor,
+            }
 
             # 3. PRIORITIZE ---------------------------------------------
             novel.sort(key=lambda o: (o.weight, o.title), reverse=True)
             stages["prioritize"] = {
-                "order": [{"key": o.key, "severity": o.severity, "weight": o.weight} for o in novel]
+                "autonomy_weight": self.priority.autonomy_weight,
+                "order": [
+                    {
+                        "key": o.key,
+                        "category": o.category,
+                        "severity": o.severity,
+                        "weight": o.weight,
+                        "decision": self.priority.decision(o.weight),
+                    }
+                    for o in novel
+                ],
             }
 
             # 4. PLAN ---------------------------------------------------
@@ -152,7 +188,12 @@ class ProactiveEngine:
                     source=observation.source,
                     severity=observation.severity,
                     edits=observation.edits,
-                    payload={"key": observation.key, **observation.payload},
+                    payload={
+                        "key": observation.key,
+                        "weight": observation.weight,
+                        "category": observation.category,
+                        **observation.payload,
+                    },
                 )
                 planned.append(proposal)
             stages["plan"] = {"proposals": [p.id for p in planned]}
@@ -165,6 +206,11 @@ class ProactiveEngine:
                         "severity": proposal.severity,
                         "action_class": proposal.action_class,
                         "has_diff": bool(proposal.diff),
+                        "weight": proposal.payload.get("weight", 0),
+                        "category": proposal.payload.get("category", ""),
+                        "autonomous": self.priority.decision(
+                            float(proposal.payload.get("weight", 0) or 0)
+                        ) == "autonomous",
                     },
                     source="proactive",
                     severity="warn" if proposal.severity in ("warn", "critical") else "info",
@@ -181,6 +227,11 @@ class ProactiveEngine:
                 "kill_switch": paused_state.as_dict(),
                 "budget": budget_state.as_dict(),
                 "acting_allowed": not paused_state.paused and not over_budget and not dry_run,
+                "autonomy_weight": self.priority.autonomy_weight,
+                "autonomous": [
+                    p.id for p in planned
+                    if self.priority.decision(float(p.payload.get("weight", 0) or 0)) == "autonomous"
+                ],
                 "reason": "dry-run requested" if dry_run else (
                     "paused" if paused_state.paused else
                     "budget exhausted" if over_budget else "open"
@@ -190,13 +241,43 @@ class ProactiveEngine:
 
             # 6. ACT ----------------------------------------------------
             acted: list[dict[str, Any]] = []
+            awaiting: list[dict[str, Any]] = []
             if gate["acting_allowed"]:
                 for proposal in planned:
-                    if not self.governance.trust.requires_approval(proposal.action_class):
+                    weight = float(proposal.payload.get("weight", 0) or 0)
+                    if self.priority.decision(weight) == "autonomous":
+                        # Weight is the operator's standing grant of autonomy; the
+                        # kill switch, RBAC and budget still gate it.
+                        allowed, why = self.governance.may_act_autonomously(
+                            proposal.action_class
+                        )
+                        if not allowed:
+                            awaiting.append({"id": proposal.id, "reason": why})
+                            continue
+                        proposal.status = "approved"
+                        proposal.actor = "autonomy"
+                        proposal.note = (
+                            f"weight {weight:.1f} >= {self.priority.autonomy_weight:g}"
+                        )
                         executed = await self.approvals.execute(proposal)
                         acted.append({"id": executed.id, "status": executed.status,
-                                      "result": executed.result})
-            stages["act"] = {"executed": acted, "count": len(acted)}
+                                      "result": executed.result, "autonomous": True,
+                                      "weight": weight})
+                    elif not self.governance.trust.requires_approval(proposal.action_class):
+                        executed = await self.approvals.execute(proposal)
+                        acted.append({"id": executed.id, "status": executed.status,
+                                      "result": executed.result, "autonomous": False,
+                                      "weight": weight})
+                    else:
+                        awaiting.append({
+                            "id": proposal.id,
+                            "reason": f"weight {weight:.1f} below the autonomy threshold",
+                        })
+            stages["act"] = {
+                "executed": acted,
+                "count": len(acted),
+                "awaiting_approval": awaiting,
+            }
 
             # 7. VERIFY -------------------------------------------------
             verified = []
@@ -231,7 +312,8 @@ class ProactiveEngine:
                 stages=stages,
                 observations=[
                     {"key": o.key, "title": o.title, "severity": o.severity,
-                     "source": o.source, "detail": o.detail}
+                     "source": o.source, "detail": o.detail,
+                     "category": o.category, "weight": o.weight}
                     for o in novel
                 ],
                 proposals=[p.as_dict() for p in planned],

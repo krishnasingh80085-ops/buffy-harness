@@ -19,6 +19,16 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 def _load_dotenv(path: Path) -> None:
     """Minimal .env loader; never overrides variables already in the environment."""
     if not path.is_file():
@@ -47,12 +57,20 @@ class HarnessConfig:
     health_interval_s: float = 15.0
     daily_budget_usd: float = 5.0
     proactive_tick_s: float = 5.0
+    # Weight at which the proactive loop acts without asking for approval.
+    autonomy_weight: float = 6.0
+    # Directories scanned for active git repositories (attention tracking).
+    watch_paths: list[Path] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.workspace = Path(self.workspace).resolve()
         self.hermes_home = Path(self.hermes_home).resolve()
         self.state_dir = Path(self.state_dir).resolve()
         self.registry_path = Path(self.registry_path).resolve()
+        if not self.watch_paths:
+            self.watch_paths = [self.workspace]
+        else:
+            self.watch_paths = [Path(path).resolve() for path in self.watch_paths]
 
     @property
     def hermes_url(self) -> str:
@@ -121,6 +139,12 @@ def get_config(reload: bool = False) -> HarnessConfig:
         health_interval_s=float(os.environ.get("HARNESS_HEALTH_INTERVAL", "15")),
         daily_budget_usd=float(os.environ.get("HARNESS_DAILY_BUDGET_USD", "5")),
         proactive_tick_s=float(os.environ.get("HARNESS_PROACTIVE_TICK", "5")),
+        autonomy_weight=_env_float("HARNESS_AUTONOMY_WEIGHT", 6.0),
+        watch_paths=[
+            Path(path)
+            for path in os.environ.get("HARNESS_WATCH_PATHS", "").split(os.pathsep)
+            if path.strip()
+        ],
     )
     cfg.ensure_dirs()
     _cached = cfg

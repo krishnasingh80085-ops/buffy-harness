@@ -7,13 +7,17 @@ No sensor fabricates an event to make the feed look alive.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+
+from harness.proactive.weights import classify_text
 
 
 @dataclass(slots=True)
@@ -24,12 +28,10 @@ class Observation:
     severity: str = "info"  # info | notice | warn | critical
     action_class: str = "notify"
     source: str = "sensor"
+    category: str = ""  # bills | security | work | ... (see weights.py)
+    weight: float = 0.0  # filled in by the PriorityModel during prioritize
     payload: dict[str, Any] = field(default_factory=dict)
     edits: dict[str, str] | None = None
-
-    @property
-    def weight(self) -> float:
-        return {"info": 1.0, "notice": 2.0, "warn": 4.0, "critical": 8.0}.get(self.severity, 1.0)
 
 
 class Sensor(Protocol):
@@ -78,6 +80,7 @@ class TimerSensor:
                     severity=str(timer.get("severity", "notice")),
                     action_class=str(timer.get("action_class", "notify")),
                     source="timers",
+                    category=str(timer.get("category", "work")),
                     payload={"timer": timer.get("id"), "every_seconds": every},
                 )
             )
@@ -122,6 +125,7 @@ class IntegrationSensor:
                         severity="warn",
                         action_class="diagnose-integration",
                         source="integrations",
+                        category="integration",
                         payload={"id": row["id"], "tier": row.get("tier")},
                     )
                 )
@@ -134,6 +138,7 @@ class IntegrationSensor:
                         severity="info",
                         action_class="notify",
                         source="integrations",
+                        category="integration",
                         payload={"id": row["id"]},
                     )
                 )
@@ -164,6 +169,7 @@ class BudgetSensor:
                 severity=severity,
                 action_class="budget-review",
                 source="budget",
+                category="bills",
                 payload={"spent_usd": spent, "limit_usd": limit, "ratio": round(ratio, 3)},
             )
         ]
@@ -185,7 +191,9 @@ class InboxSensor:
         for path in sorted(self.inbox.iterdir()):
             if not path.is_file() or path.name.startswith("."):
                 continue
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()[:12]
+            sample = f"{path.name} {raw[:4096].decode('utf-8', 'replace')}"
             note_rel = f".harness_state/outbox/{path.stem}.triage.md"
             note = (
                 f"# Triage: {path.name}\n\n"
@@ -206,6 +214,7 @@ class InboxSensor:
                     severity="notice",
                     action_class="triage-document",
                     source="inbox",
+                    category=classify_text(sample),
                     payload={"file": str(path), "sha256": digest},
                     edits={note_rel: note},
                 )
@@ -255,6 +264,7 @@ class CalendarSensor:
                             severity="notice",
                             action_class="prepare-meeting",
                             source="calendar",
+                            category="calendar",
                             payload={"starts_in_minutes": int(delta // 60)},
                         )
                     )
@@ -284,6 +294,102 @@ class DiskSpaceSensor:
                 severity="warn",
                 action_class="cleanup-workspace",
                 source="disk",
+                category="maintenance",
                 payload={"ratio": round(ratio, 3)},
             )
         ]
+
+
+class WorkspaceSensor:
+    """Git repositories with recent activity under the watched paths.
+
+    This is how a project you keep returning to becomes a repeated, high-weight
+    item: the sensor reports commits in the lookback window or an uncommitted
+    tree, and every non-suppressed cycle counts as a touch on that repo's key.
+    """
+
+    name = "workspace"
+
+    SKIP_DIRS = {
+        ".git", ".venvs", ".harness_state", ".hermes_home", ".services",
+        "node_modules", "hermes-agent", "__pycache__",
+    }
+
+    def __init__(
+        self,
+        roots: list[Path],
+        lookback_hours: float = 24.0,
+        max_repos: int = 20,
+    ) -> None:
+        self.roots = [Path(root) for root in roots]
+        self.lookback_hours = float(lookback_hours)
+        self.max_repos = int(max_repos)
+
+    def _git(self, repo: Path, *args: str) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(repo), *args],
+                capture_output=True, text=True, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return result.stdout if result.returncode == 0 else ""
+
+    def _candidates(self) -> list[Path]:
+        found: list[Path] = []
+        seen: set[str] = set()
+        for root in self.roots:
+            if not root.is_dir():
+                continue
+            possibilities = [root]
+            try:
+                possibilities.extend(
+                    child for child in sorted(root.iterdir())
+                    if child.is_dir() and child.name not in self.SKIP_DIRS
+                    and not child.name.startswith(".")
+                )
+            except OSError:
+                continue
+            for candidate in possibilities:
+                if (candidate / ".git").exists():
+                    resolved = str(candidate.resolve())
+                    if resolved not in seen:
+                        seen.add(resolved)
+                        found.append(candidate)
+            if len(found) >= self.max_repos:
+                break
+        return found[: self.max_repos]
+
+    def _scan(self) -> list[Observation]:
+        since = f"{self.lookback_hours:g} hours ago"
+        observations: list[Observation] = []
+        for repo in self._candidates():
+            commits = self._git(repo, "rev-list", "--count", f"--since={since}", "HEAD").strip()
+            try:
+                commit_count = int(commits or 0)
+            except ValueError:
+                commit_count = 0
+            dirty = bool(self._git(repo, "status", "--porcelain", "-uno").strip())
+            if commit_count <= 0 and not dirty:
+                continue
+            state = "uncommitted changes" if dirty else "clean tree"
+            observations.append(
+                Observation(
+                    key=f"repo:{repo.name}",
+                    title=f"Active repo: {repo.name}",
+                    detail=f"{commit_count} commits in {self.lookback_hours:g}h, {state}",
+                    severity="notice",
+                    action_class="review-workspace",
+                    source="workspace",
+                    category="work",
+                    payload={
+                        "path": str(repo),
+                        "commits": commit_count,
+                        "dirty": dirty,
+                    },
+                )
+            )
+        return observations
+
+    async def sense(self) -> list[Observation]:
+        return await asyncio.to_thread(self._scan)

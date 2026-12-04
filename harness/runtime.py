@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from harness.orchestration.router import ModelRouter
 from harness.proactive.approvals import ApprovalQueue, Proposal
 from harness.proactive.engine import ProactiveEngine
 from harness.proactive.service import ProactiveService
+from harness.proactive.weights import PriorityModel
 
 
 class Harness:
@@ -44,6 +46,10 @@ class Harness:
         )
         self.router = ModelRouter(self.governance.budget)
         self.queue = TaskQueue(event_bus=self.bus)
+        self.priority = PriorityModel(
+            self.config.state_dir / "weights.json",
+            autonomy_weight=float(getattr(self.config, "autonomy_weight", 6.0)),
+        )
         self.proactive = ProactiveEngine(
             self.config,
             self.supervisor,
@@ -51,6 +57,7 @@ class Harness:
             self.approvals,
             self.memory,
             self.bus,
+            priority=self.priority,
         )
         self.service = ProactiveService(
             self.proactive,
@@ -71,6 +78,7 @@ class Harness:
         self.approvals.register_handler("triage-document", self._act_outbox_note)
         self.approvals.register_handler("prepare-meeting", self._act_outbox_note)
         self.approvals.register_handler("cleanup-workspace", self._act_cleanup_report)
+        self.approvals.register_handler("review-workspace", self._act_review_workspace)
 
     def _write_outbox(self, name: str, payload: dict[str, Any]) -> Path:
         outbox = self.config.state_dir / "outbox"
@@ -120,6 +128,79 @@ class Harness:
             {"proposal": proposal.id, "payload": proposal.payload},
         )
         return f"wrote cleanup report to {path.name} (nothing deleted)"
+
+    REVIEW_SKIP = {
+        ".git", ".venvs", ".harness_state", ".hermes_home", ".services",
+        "node_modules", "hermes-agent", "__pycache__", ".next", "dist", "build",
+        ".pytest_cache", ".deepeval",
+    }
+    REVIEW_SUFFIXES = {
+        ".py", ".md", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs",
+        ".yaml", ".yml", ".toml",
+    }
+
+    async def _act_review_workspace(self, proposal: Proposal) -> str:
+        """Review a watched repo and write the findings out; never edit its files."""
+        path = Path(str(proposal.payload.get("path") or ""))
+        if not path.is_dir():
+            return f"workspace path missing: {path}"
+        report = await asyncio.to_thread(self._workspace_review, path)
+        outbox = self.config.state_dir / "outbox" / "reviews"
+        outbox.mkdir(parents=True, exist_ok=True)
+        target = outbox / f"{path.name}-{int(time.time())}.md"
+        target.write_text(report, encoding="utf-8")
+        self.bus.publish(
+            "proactive.review",
+            {"repo": path.name, "path": str(path), "report": str(target)},
+            source="proactive",
+        )
+        return f"wrote review to {target.relative_to(self.config.state_dir)}"
+
+    def _workspace_review(self, path: Path) -> str:
+        def git(*args: str) -> str:
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(path), *args],
+                    capture_output=True, text=True, timeout=20,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return ""
+            return result.stdout.strip() if result.returncode == 0 else ""
+
+        status = git("status", "--short") or "(clean tree)"
+        log = git("log", "-5", "--format=%h %ad %s", "--date=short") or "(no commits)"
+        findings: list[str] = []
+        scanned = 0
+        for file in path.rglob("*"):
+            if scanned >= 800 or len(findings) >= 25:
+                break
+            if any(part in self.REVIEW_SKIP for part in file.parts):
+                continue
+            if not file.is_file() or file.suffix not in self.REVIEW_SUFFIXES:
+                continue
+            scanned += 1
+            try:
+                lines = file.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            for number, line in enumerate(lines, 1):
+                if "TODO" in line or "FIXME" in line:
+                    try:
+                        where = file.relative_to(path)
+                    except ValueError:
+                        where = file
+                    findings.append(f"- `{where}:{number}` {line.strip()[:160]}")
+                    if len(findings) >= 25:
+                        break
+        markers = "\n".join(findings) if findings else "(no TODO/FIXME markers)"
+        return (
+            f"# Workspace review: {path.name}\n\n"
+            f"- generated: {time.strftime('%Y-%m-%dT%H:%M:%S')}\n"
+            f"- scanned files: {scanned}\n\n"
+            f"## Uncommitted changes\n\n```\n{status}\n```\n\n"
+            f"## Recent commits\n\n```\n{log}\n```\n\n"
+            f"## TODO / FIXME\n\n{markers}\n"
+        )
 
     # -- lifecycle ------------------------------------------------------
     async def start(self) -> None:

@@ -227,6 +227,12 @@ def create_app(harness: Harness | None = None) -> FastAPI:
                 proposal = await hx.approvals.decide(
                     proposal_id, approve=decision == "approve", actor=actor, note=note
                 )
+            key = str((proposal.payload or {}).get("key", ""))
+            if key:
+                try:
+                    hx.priority.engage(key, approved=decision == "approve")
+                except Exception:  # noqa: BLE001 - weighting must not fail a decision
+                    pass
             hx.bus.publish(
                 "ui.approval",
                 {"id": proposal_id, "decision": decision, "status": proposal.status},
@@ -250,6 +256,7 @@ def create_app(harness: Harness | None = None) -> FastAPI:
             payload = hx.service.snapshot()
             payload["ok"] = True
             payload["events"] = event_bus.recent(100)
+            payload["priority"] = hx.priority.snapshot(limit=12)
             return payload
         except HTTPException:
             return {"ok": False, "error": state["error"], "events": event_bus.recent(100)}

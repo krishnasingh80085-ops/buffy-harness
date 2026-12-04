@@ -202,6 +202,14 @@ function renderProactive() {
     $('#sensors').innerHTML = '<div class="empty">No sensor data yet — run a tick.</div>';
   }
 
+  const priority = p.priority || {};
+  const weighted = priority.rows || [];
+  $('#weights').innerHTML = weighted.length ? weighted.map((row) => {
+    const auto = row.decision === 'autonomous';
+    const skip = row.decision === 'skip';
+    return `<div class="sensor"><span>${esc(row.category)} · ${esc(String(row.key).slice(0, 26))}</span><b class="${skip ? 'muted' : ''}">${esc(row.weight)}${auto ? ' · auto' : skip ? ' · skip' : ''}</b></div>`;
+  }).join('') : `<div class="empty">No weighted items yet — the thresholds are autonomy ≥ ${esc(priority.autonomy_weight ?? '—')}.</div>`;
+
   renderFeed();
 }
 
@@ -217,7 +225,7 @@ function renderFeed() {
     return `<div class="event ${sev}">
       <div class="t">${esc(fmtTime(e.ts))}</div>
       <div>
-        <div class="k">${esc(e.kind)} <span class="src">· ${esc(e.source || 'system')}</span></div>
+        <div class="k">${esc(e.kind)} <span class="src">· ${esc(e.source || 'system')}</span>${e.payload && e.payload.weight != null ? ` <span class="src">· w ${esc(e.payload.weight)}</span>` : ''}</div>
         ${payload ? `<div class="d">${esc(payload.length > 320 ? `${payload.slice(0, 320)}…` : payload)}</div>` : ''}
       </div>
     </div>`;
@@ -277,6 +285,7 @@ function approvalCard(p) {
         <div class="approval-meta">
           <span class="pill ${esc(p.status)}">${esc(p.status)}</span>
           <span class="pill ${score}">${esc(p.severity || 'info')}</span>
+          ${p.payload && p.payload.weight != null ? `<span class="pill">w ${esc(p.payload.weight)}${p.payload.category ? ` · ${esc(p.payload.category)}` : ''}</span>` : ''}
           <span>${esc(p.action_class)}</span>
           <span>${esc(p.source)}</span>
           <span>${esc(p.id)}</span>
