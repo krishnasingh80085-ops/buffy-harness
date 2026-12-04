@@ -15,3 +15,7 @@
 
 # nested external clone, not part of this repo
 hermes-agent/
+
+# python bytecode
+__pycache__/
+*.pyc
