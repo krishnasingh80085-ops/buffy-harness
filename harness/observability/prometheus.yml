@@ -1,0 +1,17 @@
+# Prometheus configuration for the optional observability stack.
+# Started by: docker compose -f docker-compose.services.yml up -d prometheus
+#
+# The harness itself provides no exporter endpoint, so scrape_configs starts empty and is valid
+# as-is. Add targets here (or POST /-/reload) when you have exporters to scrape; the harness
+# adapter only needs the query API at http://127.0.0.1:9090.
+#
+# Example target:
+#   - job_name: node
+#     static_configs:
+#       - targets: ["host.docker.internal:9100"]
+
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs: []

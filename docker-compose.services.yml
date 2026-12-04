@@ -1,0 +1,253 @@
+# Optional Tier-3 services used by the Proactive Harness adapters.
+#
+#   cp .env.example .env
+#   docker compose -f docker-compose.services.yml up -d
+#   docker compose -f docker-compose.services.yml ps
+#   docker compose -f docker-compose.services.yml down          # keep data volumes
+#
+# Nothing here is required to start the harness: without these containers the affected
+# integrations report `ready-needs-config` (or `sidecar-stopped`) in the UI health matrix.
+# Every published port is bound to 127.0.0.1 so the stack never listens on the LAN.
+#
+# Services that need a full vendor deployment (ERPNext, Twenty CRM, Zammad, mem0, Langfuse v3)
+# are intentionally absent rather than half-wired; point the matching *_URL variables at your
+# own deployments instead.
+
+name: proactive-harness
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ---------------------------------------------------------------- governance
+  immudb:
+    image: codenotary/immudb:1.9.5
+    container_name: harness-immudb
+    ports:
+      - "127.0.0.1:3322:3322"
+      - "127.0.0.1:9497:9497"
+    environment:
+      IMMUDB_ADMIN_PASSWORD: ${IMMUDB_PASSWORD:-immudb}
+    volumes:
+      - immudb-data:/var/lib/immudb
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/immuadmin", "-a", "127.0.0.1", "-p", "3322", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *default-logging
+
+  opa:
+    image: openpolicyagent/opa:0.68.0
+    container_name: harness-opa
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=info"]
+    ports:
+      - "127.0.0.1:8181:8181"
+    volumes:
+      - ./harness/governance/policies:/policies:ro
+    healthcheck:
+      test: ["CMD", "/opa", "eval", "true"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ------------------------------------------------------------ observability
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: harness-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./harness/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ------------------------------------------------------------ orchestration
+  redis:
+    image: redis:7.4-alpine
+    container_name: harness-redis
+    command: ["redis-server", "--appendonly", "yes", "--bind", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  temporal-postgres:
+    image: postgres:16-alpine
+    container_name: harness-temporal-postgres
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: temporal
+    volumes:
+      - temporal-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    container_name: harness-temporal
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: temporal-postgres
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/docker.yaml
+    healthcheck:
+      test: ["CMD-SHELL", "tctl --address $$(hostname -i | cut -d ' ' -f1):7233 cluster health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
+  prefect:
+    image: prefecthq/prefect:3-latest
+    container_name: harness-prefect
+    command: ["prefect", "server", "start", "--host", "0.0.0.0", "--port", "4200"]
+    ports:
+      - "127.0.0.1:4200:4200"
+    environment:
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+      PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////data/prefect.db
+    volumes:
+      - prefect-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ------------------------------------------------------------------ memory
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: harness-neo4j
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-harness-dev-password}
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_PLUGINS: '["apoc"]'
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ------------------------------------------------------------------- ingest
+  radicale:
+    image: tomsquest/docker-radicale:3.3.0.0
+    container_name: harness-caldav
+    ports:
+      - "127.0.0.1:5232:5232"
+    environment:
+      TZ: UTC
+    volumes:
+      - radicale-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5232/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  archivebox:
+    image: archivebox/archivebox:0.7.2
+    container_name: harness-archivebox
+    command: ["server", "--quick-init", "0.0.0.0:8000"]
+    ports:
+      - "127.0.0.1:8080:8000"
+    environment:
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${ARCHIVEBOX_ADMIN_PASSWORD:-harness-admin}
+      ALLOWED_HOSTS: 127.0.0.1,localhost
+    volumes:
+      - archivebox-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # --------------------------------------------------------------- model tier
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: harness-litellm
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-harness-local}
+    volumes:
+      - ./harness/orchestration/litellm.config.yaml:/app/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  immudb-data:
+  prometheus-data:
+  redis-data:
+  temporal-pg-data:
+  prefect-data:
+  neo4j-data:
+  radicale-data:
+  archivebox-data:

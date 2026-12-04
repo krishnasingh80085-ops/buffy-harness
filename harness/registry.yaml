@@ -1,0 +1,608 @@
+# Single source of truth: every integrated repository, its adapter, tier and requirements.
+# `implemented: true` means a real adapter class exists in harness/integrations/.
+# Health is never declared here: it is probed live by harness/core/supervisor.py.
+version: 1
+repos:
+  # ---------------------------------------------------------------- protocols (6)
+  - id: a2a
+    repo: a2aproject/A2A
+    url: https://github.com/a2aproject/A2A
+    subsystem: protocols
+    purpose: Agent-to-agent task delegation over the A2A JSON-RPC protocol
+    tier: 3
+    adapter: harness.integrations.protocols:A2AAdapter
+    implemented: true
+    requires: [A2A_ENDPOINT]
+    mcp_tools: [harness_protocols_a2a_send]
+    notes: Needs a remote agent card endpoint (A2A_ENDPOINT) and optional A2A_TOKEN.
+  - id: mcp-python-sdk
+    repo: modelcontextprotocol/python-sdk
+    url: https://github.com/modelcontextprotocol/python-sdk
+    subsystem: protocols
+    purpose: MCP server/client SDK used to expose harness tools inside Hermes
+    tier: 1
+    adapter: harness.integrations.protocols:MCPSDKAdapter
+    implemented: true
+    mcp_tools: [harness_protocols_mcp_selftest]
+  - id: mcp-servers
+    repo: modelcontextprotocol/servers
+    url: https://github.com/modelcontextprotocol/servers
+    subsystem: protocols
+    purpose: Reference MCP servers registered in the Hermes MCP registry
+    tier: 3
+    adapter: harness.integrations.protocols:MCPServersAdapter
+    implemented: true
+    mcp_tools: [harness_protocols_mcp_list]
+    notes: Reads HERMES_HOME/mcp.json, the workspace-local MCP registry.
+  - id: crewai
+    repo: crewAIInc/crewAI
+    url: https://github.com/crewAIInc/crewAI
+    subsystem: protocols
+    purpose: Role-based specialist sub-agents for multi-agent escalation
+    tier: 2
+    adapter: harness.integrations.protocols:CrewAIAdapter
+    implemented: true
+    notes: Requires crewai in .venvs/orchestration.
+  - id: langgraph
+    repo: langchain-ai/langgraph
+    url: https://github.com/langchain-ai/langgraph
+    subsystem: protocols
+    purpose: Explicit, resumable agent DAGs with recursion ceilings
+    tier: 2
+    adapter: harness.integrations.protocols:LangGraphAdapter
+    implemented: true
+    mcp_tools: [harness_protocols_langgraph_compile]
+    notes: Requires langgraph in .venvs/orchestration.
+  - id: dspy
+    repo: stanfordnlp/dspy
+    url: https://github.com/stanfordnlp/dspy
+    subsystem: protocols
+    purpose: Compiled prompt programs for style-matched drafting
+    tier: 2
+    adapter: harness.integrations.protocols:DSPyAdapter
+    implemented: true
+    notes: Requires dspy in .venvs/orchestration.
+
+  # --------------------------------------------------------- memory retrieval (9)
+  - id: mem0
+    repo: mem0ai/mem0
+    url: https://github.com/mem0ai/mem0
+    subsystem: memory-retrieval
+    purpose: Durable user/agent preference memory
+    tier: 3
+    adapter: harness.integrations.memory_retrieval:Mem0Adapter
+    implemented: true
+    requires: [MEM0_BASE_URL]
+    mcp_tools: [harness_memory_mem0_add]
+    notes: Set MEM0_BASE_URL (and MEM0_API_KEY for hosted); docker-compose service available.
+  - id: graphiti
+    repo: getzep/graphiti
+    url: https://github.com/getzep/graphiti
+    subsystem: memory-retrieval
+    purpose: Temporal knowledge graph of people, promises and entities
+    tier: 3
+    adapter: harness.integrations.memory_retrieval:GraphitiAdapter
+    implemented: true
+    requires: [NEO4J_URI]
+    notes: Needs a Neo4j/FalkorDB instance reachable at NEO4J_URI.
+  - id: haystack
+    repo: deepset-ai/haystack
+    url: https://github.com/deepset-ai/haystack
+    subsystem: memory-retrieval
+    purpose: Hybrid retrieval and reranking pipelines
+    tier: 2
+    adapter: harness.integrations.memory_retrieval:HaystackAdapter
+    implemented: true
+    notes: Requires haystack-ai in .venvs/ml-perception.
+  - id: sqlite-vec
+    repo: asg017/sqlite-vec
+    url: https://github.com/asg017/sqlite-vec
+    subsystem: memory-retrieval
+    purpose: Embedded vector index and offline semantic fallback
+    tier: 1
+    adapter: harness.integrations.memory_retrieval:SqliteVecAdapter
+    implemented: true
+    mcp_tools: [harness_memory_vector_search]
+  - id: sqlcipher
+    repo: sqlcipher/sqlcipher
+    url: https://github.com/sqlcipher/sqlcipher
+    subsystem: memory-retrieval
+    purpose: Encrypted per-profile memory databases
+    tier: 3
+    adapter: harness.integrations.memory_retrieval:SqlcipherAdapter
+    implemented: true
+    notes: Requires the sqlcipher CLI on PATH.
+  - id: docling
+    repo: docling-project/docling
+    url: https://github.com/docling-project/docling
+    subsystem: memory-retrieval
+    purpose: PDF/image layout extraction and OCR ingestion
+    tier: 2
+    adapter: harness.integrations.memory_retrieval:DoclingAdapter
+    implemented: true
+    notes: Requires docling in .venvs/ml-perception (heavy; never imported by the UI).
+  - id: invoice2data
+    repo: invoice2data/invoice2data
+    url: https://github.com/invoice2data/invoice2data
+    subsystem: memory-retrieval
+    purpose: Invoice template extraction for finance triggers
+    tier: 2
+    adapter: harness.integrations.memory_retrieval:Invoice2DataAdapter
+    implemented: true
+    notes: Requires invoice2data in .venvs/ml-perception.
+  - id: trafilatura
+    repo: adbar/trafilatura
+    url: https://github.com/adbar/trafilatura
+    subsystem: memory-retrieval
+    purpose: Main-content extraction and metadata for web dossiers
+    tier: 1
+    adapter: harness.integrations.memory_retrieval:TrafilaturaAdapter
+    implemented: true
+    mcp_tools: [harness_memory_extract_page]
+  - id: archivebox
+    repo: ArchiveBox/ArchiveBox
+    url: https://github.com/ArchiveBox/ArchiveBox
+    subsystem: memory-retrieval
+    purpose: Durable web snapshots for provenance and rollback
+    tier: 3
+    adapter: harness.integrations.memory_retrieval:ArchiveBoxAdapter
+    implemented: true
+    requires: [ARCHIVEBOX_URL]
+    notes: Set ARCHIVEBOX_URL or install the archivebox CLI; docker-compose service available.
+
+  # ------------------------------------------------------------ orchestration (8)
+  - id: litellm
+    repo: BerriAI/litellm
+    url: https://github.com/BerriAI/litellm
+    subsystem: orchestration
+    purpose: Model gateway, routing fallbacks and spend accounting
+    tier: 3
+    adapter: harness.integrations.orchestration:LiteLLMAdapter
+    implemented: true
+    requires: [LITELLM_BASE_URL]
+    mcp_tools: [harness_orchestration_spend]
+    notes: Set LITELLM_BASE_URL and LITELLM_API_KEY; budget guard reads /spend/logs.
+  - id: routellm
+    repo: lm-sys/RouteLLM
+    url: https://github.com/lm-sys/RouteLLM
+    subsystem: orchestration
+    purpose: Query-difficulty model routing to control cost
+    tier: 2
+    adapter: harness.integrations.orchestration:RouteLLMAdapter
+    implemented: true
+    notes: Requires routellm in .venvs/orchestration.
+  - id: prefect
+    repo: PrefectHQ/prefect
+    url: https://github.com/PrefectHQ/prefect
+    subsystem: orchestration
+    purpose: Durable DAG orchestration with retries and retries visibility
+    tier: 3
+    adapter: harness.integrations.orchestration:PrefectAdapter
+    implemented: true
+    requires: [PREFECT_API_URL]
+    notes: Set PREFECT_API_URL (docker-compose service available).
+  - id: temporal
+    repo: temporalio/temporal
+    url: https://github.com/temporalio/temporal
+    subsystem: orchestration
+    purpose: Long-running, steerable workflow execution
+    tier: 3
+    adapter: harness.integrations.orchestration:TemporalAdapter
+    implemented: true
+    requires: [TEMPORAL_ADDRESS]
+    notes: Set TEMPORAL_ADDRESS (host:7233); docker-compose service available.
+  - id: celery
+    repo: celery/celery
+    url: https://github.com/celery/celery
+    subsystem: orchestration
+    purpose: Priority queues for reprioritisation and background jobs
+    tier: 3
+    adapter: harness.integrations.orchestration:CeleryAdapter
+    implemented: true
+    requires: [CELERY_BROKER_URL]
+    notes: Probes the broker socket; redis service in docker-compose.
+  - id: apscheduler
+    repo: agronholm/apscheduler
+    url: https://github.com/agronholm/apscheduler
+    subsystem: orchestration
+    purpose: In-process timers and proactive checkpoints
+    tier: 1
+    adapter: harness.integrations.orchestration:APSchedulerAdapter
+    implemented: true
+    mcp_tools: [harness_orchestration_schedule]
+  - id: anyio
+    repo: agronholm/anyio
+    url: https://github.com/agronholm/anyio
+    subsystem: orchestration
+    purpose: Structured concurrency and cancellation for fan-out workers
+    tier: 1
+    adapter: harness.integrations.orchestration:AnyIOAdapter
+    implemented: true
+  - id: tenacity
+    repo: jd/tenacity
+    url: https://github.com/jd/tenacity
+    subsystem: orchestration
+    purpose: Bounded retries and backoff for self-correction
+    tier: 1
+    adapter: harness.integrations.orchestration:TenacityAdapter
+    implemented: true
+
+  # --------------------------------------------------------------- governance (5)
+  - id: casbin
+    repo: casbin/casbin
+    url: https://github.com/casbin/casbin
+    subsystem: governance
+    purpose: RBAC for agent roles and approval authority
+    tier: 1
+    adapter: harness.integrations.governance:CasbinAdapter
+    implemented: true
+    mcp_tools: [harness_governance_check_permission]
+  - id: opa
+    repo: open-policy-agent/opa
+    url: https://github.com/open-policy-agent/opa
+    subsystem: governance
+    purpose: Progressive-trust policy decisions
+    tier: 3
+    adapter: harness.integrations.governance:OPAAdapter
+    implemented: true
+    requires: [OPA_URL]
+    mcp_tools: [harness_governance_trust_decision]
+    notes: Set OPA_URL; docker-compose service available.
+  - id: presidio
+    repo: microsoft/presidio
+    url: https://github.com/microsoft/presidio
+    subsystem: governance
+    purpose: PII/DLP detection before outbound actions
+    tier: 2
+    adapter: harness.integrations.governance:PresidioAdapter
+    implemented: true
+    notes: Requires presidio-analyzer in .venvs/ml-perception.
+  - id: immudb
+    repo: codenotary/immudb
+    url: https://github.com/codenotary/immudb
+    subsystem: governance
+    purpose: Tamper-evident mirror of the audit chain
+    tier: 3
+    adapter: harness.integrations.governance:ImmudbAdapter
+    implemented: true
+    requires: [IMMUDB_ADDRESS]
+    notes: Set IMMUDB_ADDRESS (host:3322); docker-compose service available.
+  - id: sqlglot
+    repo: tobymao/sqlglot
+    url: https://github.com/tobymao/sqlglot
+    subsystem: governance
+    purpose: SQL AST guard blocking unbounded or destructive statements
+    tier: 1
+    adapter: harness.integrations.governance:SqlglotAdapter
+    implemented: true
+    mcp_tools: [harness_governance_validate_sql]
+
+  # ------------------------------------------------------------ observability (7)
+  - id: langfuse
+    repo: langfuse/langfuse
+    url: https://github.com/langfuse/langfuse
+    subsystem: observability
+    purpose: Trace, cost and latency telemetry per run
+    tier: 3
+    adapter: harness.integrations.observability:LangfuseAdapter
+    implemented: true
+    requires: [LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY]
+    notes: Set Langfuse keys/host; docker-compose service available.
+  - id: opentelemetry-python
+    repo: open-telemetry/opentelemetry-python
+    url: https://github.com/open-telemetry/opentelemetry-python
+    subsystem: observability
+    purpose: OpenTelemetry spans for every proactive stage
+    tier: 1
+    adapter: harness.integrations.observability:OpenTelemetryAdapter
+    implemented: true
+  - id: prometheus
+    repo: prometheus/prometheus
+    url: https://github.com/prometheus/prometheus
+    subsystem: observability
+    purpose: Metrics queries as proactive triggers and SLO evidence
+    tier: 3
+    adapter: harness.integrations.observability:PrometheusAdapter
+    implemented: true
+    requires: [PROMETHEUS_URL]
+    mcp_tools: [harness_observability_query_metrics]
+    notes: Set PROMETHEUS_URL; docker-compose service available.
+  - id: evidently
+    repo: evidentlyai/evidently
+    url: https://github.com/evidentlyai/evidently
+    subsystem: observability
+    purpose: Data drift reports over telemetry
+    tier: 2
+    adapter: harness.integrations.observability:EvidentlyAdapter
+    implemented: true
+    notes: Requires evidently in .venvs/evals.
+  - id: deepeval
+    repo: confident-ai/deepeval
+    url: https://github.com/confident-ai/deepeval
+    subsystem: observability
+    purpose: Regression suites for decision quality
+    tier: 2
+    adapter: harness.integrations.observability:DeepEvalAdapter
+    implemented: true
+    notes: Requires deepeval in .venvs/evals.
+  - id: promptfoo
+    repo: promptfoo/promptfoo
+    url: https://github.com/promptfoo/promptfoo
+    subsystem: observability
+    purpose: Prompt/config regression runs
+    tier: 3
+    adapter: harness.integrations.observability:PromptfooAdapter
+    implemented: true
+    notes: Requires the promptfoo CLI on PATH.
+  - id: inspect_ai
+    repo: UKGovernmentBEIS/inspect_ai
+    url: https://github.com/UKGovernmentBEIS/inspect_ai
+    subsystem: observability
+    purpose: Evaluation logs and task scoring
+    tier: 2
+    adapter: harness.integrations.observability:InspectAIAdapter
+    implemented: true
+    notes: Requires inspect-ai in .venvs/evals.
+
+  # -------------------------------------------------------------- perception (11)
+  - id: pygetwindow
+    repo: asweigart/pygetwindow
+    url: https://github.com/asweigart/pygetwindow
+    subsystem: perception
+    purpose: Foreground window context for ambient sensing
+    tier: 1
+    adapter: harness.integrations.perception:PyGetWindowAdapter
+    implemented: true
+  - id: pyperclip
+    repo: asweigart/pyperclip
+    url: https://github.com/asweigart/pyperclip
+    subsystem: perception
+    purpose: Clipboard context capture (read-only unless an action is approved)
+    tier: 1
+    adapter: harness.integrations.perception:PyperclipAdapter
+    implemented: true
+  - id: python-mss
+    repo: BoboTiG/python-mss
+    url: https://github.com/BoboTiG/python-mss
+    subsystem: perception
+    purpose: Fast screen capture for meeting dossiers
+    tier: 1
+    adapter: harness.integrations.perception:MSSAdapter
+    implemented: true
+    mcp_tools: [harness_perception_capture_screen]
+  - id: screenpipe
+    repo: mediar-ai/screenpipe
+    url: https://github.com/mediar-ai/screenpipe
+    subsystem: perception
+    purpose: Ambient local screen/audio history API
+    tier: 3
+    adapter: harness.integrations.perception:ScreenpipeAdapter
+    implemented: true
+    notes: Run screenpipe locally (default http://127.0.0.1:3030) or set SCREENPIPE_URL.
+  - id: openWakeWord
+    repo: dscripka/openWakeWord
+    url: https://github.com/dscripka/openWakeWord
+    subsystem: perception
+    purpose: Local wake-word detection
+    tier: 2
+    adapter: harness.integrations.perception:OpenWakeWordAdapter
+    implemented: true
+    notes: Requires openwakeword in .venvs/ml-perception.
+  - id: silero-vad
+    repo: snakers4/silero-vad
+    url: https://github.com/snakers4/silero-vad
+    subsystem: perception
+    purpose: Voice activity detection for voice triggers
+    tier: 2
+    adapter: harness.integrations.perception:SileroVADAdapter
+    implemented: true
+    notes: Requires silero-vad in .venvs/ml-perception.
+  - id: pipecat
+    repo: pipecat-ai/pipecat
+    url: https://github.com/pipecat-ai/pipecat
+    subsystem: perception
+    purpose: Real-time voice pipeline for outbound calls
+    tier: 2
+    adapter: harness.integrations.perception:PipecatAdapter
+    implemented: true
+    notes: Requires pipecat-ai in .venvs/ml-perception.
+  - id: twilio-python
+    repo: twilio/twilio-python
+    url: https://github.com/twilio/twilio-python
+    subsystem: perception
+    purpose: Telephony actions for time-critical escalations
+    tier: 3
+    adapter: harness.integrations.perception:TwilioAdapter
+    implemented: true
+    requires: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER]
+    notes: Health check only reads the account resource; no calls or SMS are sent.
+  - id: spaCy
+    repo: explosion/spaCy
+    url: https://github.com/explosion/spaCy
+    subsystem: perception
+    purpose: Entity and commitment extraction from text
+    tier: 2
+    adapter: harness.integrations.perception:SpacyAdapter
+    implemented: true
+    notes: Requires spacy plus a language model in .venvs/ml-perception.
+  - id: dateparser
+    repo: scrapinghub/dateparser
+    url: https://github.com/scrapinghub/dateparser
+    subsystem: perception
+    purpose: Natural-language deadline and promise-date parsing
+    tier: 1
+    adapter: harness.integrations.perception:DateparserAdapter
+    implemented: true
+    mcp_tools: [harness_perception_parse_date]
+  - id: scikit-learn
+    repo: scikit-learn/scikit-learn
+    url: https://github.com/scikit-learn/scikit-learn
+    subsystem: perception
+    purpose: Confidence calibration and uncertainty scoring
+    tier: 2
+    adapter: harness.integrations.perception:SklearnAdapter
+    implemented: true
+    notes: Requires scikit-learn in .venvs/ml-perception.
+
+  # ------------------------------------------------------------ productivity (17)
+  - id: caldav
+    repo: python-caldav/caldav
+    url: https://github.com/python-caldav/caldav
+    subsystem: productivity
+    purpose: Calendar context, deadlines and scheduling actions
+    tier: 3
+    adapter: harness.integrations.productivity:CaldavAdapter
+    implemented: true
+    requires: [CALDAV_URL, CALDAV_USERNAME, CALDAV_PASSWORD]
+    mcp_tools: [harness_productivity_calendar_events]
+    notes: Set CalDAV credentials and `pip install caldav` in .venvs/core.
+  - id: icalendar
+    repo: collective/icalendar
+    url: https://github.com/collective/icalendar
+    subsystem: productivity
+    purpose: ICS parsing/generation for invites and commitments
+    tier: 1
+    adapter: harness.integrations.productivity:IcalendarAdapter
+    implemented: true
+  - id: himalaya
+    repo: soywod/himalaya
+    url: https://github.com/soywod/himalaya
+    subsystem: productivity
+    purpose: Local mail triage and reply drafting via CLI
+    tier: 3
+    adapter: harness.integrations.productivity:HimalayaAdapter
+    implemented: true
+    notes: Requires the himalaya CLI and a configured account.
+  - id: apprise
+    repo: caronc/apprise
+    url: https://github.com/caronc/apprise
+    subsystem: productivity
+    purpose: Multi-channel notification fan-out
+    tier: 1
+    adapter: harness.integrations.productivity:AppriseAdapter
+    implemented: true
+    requires: [APPRISE_URLS]
+    mcp_tools: [harness_productivity_notify]
+    notes: Set APPRISE_URLS (comma/space separated) for real deliveries.
+  - id: taskwarrior
+    repo: GothenburgBitFactory/taskwarrior
+    url: https://github.com/GothenburgBitFactory/taskwarrior
+    subsystem: productivity
+    purpose: Task-of-record queue with due dates
+    tier: 3
+    adapter: harness.integrations.productivity:TaskwarriorAdapter
+    implemented: true
+    notes: Requires the task CLI.
+  - id: home-assistant
+    repo: home-assistant/core
+    url: https://github.com/home-assistant/core
+    subsystem: productivity
+    purpose: Home/device triggers and actions
+    tier: 3
+    adapter: harness.integrations.productivity:HomeAssistantAdapter
+    implemented: true
+    requires: [HA_URL, HA_TOKEN]
+    notes: Set HA_URL and a long-lived HA_TOKEN.
+  - id: erpnext
+    repo: frappe/erpnext
+    url: https://github.com/frappe/erpnext
+    subsystem: productivity
+    purpose: Invoices, receivables and order triggers
+    tier: 3
+    adapter: harness.integrations.productivity:ERPNextAdapter
+    implemented: true
+    requires: [ERPNEXT_URL, ERPNEXT_API_KEY, ERPNEXT_API_SECRET]
+    notes: Set ERPNext URL and API key/secret.
+  - id: sentry
+    repo: getsentry/sentry
+    url: https://github.com/getsentry/sentry
+    subsystem: productivity
+    purpose: Crash and error reporting for background workers
+    tier: 1
+    adapter: harness.integrations.productivity:SentryAdapter
+    implemented: true
+    requires: [SENTRY_DSN]
+    notes: sentry-sdk is installed; set SENTRY_DSN to activate reporting.
+  - id: twenty
+    repo: twentyhq/twenty
+    url: https://github.com/twentyhq/twenty
+    subsystem: productivity
+    purpose: CRM context for relationship-triggered actions
+    tier: 3
+    adapter: harness.integrations.productivity:TwentyAdapter
+    implemented: true
+    requires: [TWENTY_URL, TWENTY_API_KEY]
+    notes: Set Twenty URL and API key.
+  - id: zammad
+    repo: zammad/zammad
+    url: https://github.com/zammad/zammad
+    subsystem: productivity
+    purpose: Support ticket context and escalation
+    tier: 3
+    adapter: harness.integrations.productivity:ZammadAdapter
+    implemented: true
+    requires: [ZAMMAD_URL, ZAMMAD_TOKEN]
+    notes: Set Zammad URL and API token.
+  - id: textual
+    repo: Textualize/textual
+    url: https://github.com/Textualize/textual
+    subsystem: productivity
+    purpose: Interactive TUI approval/diff client
+    tier: 1
+    adapter: harness.integrations.productivity:TextualAdapter
+    implemented: true
+    notes: Run with `./.venvs/core/Scripts/python -m harness.ui.tui`.
+  - id: delta
+    repo: dandavison/delta
+    url: https://github.com/dandavison/delta
+    subsystem: productivity
+    purpose: Readable human diffs in the approval queue
+    tier: 3
+    adapter: harness.integrations.productivity:DeltaAdapter
+    implemented: true
+    mcp_tools: [harness_productivity_render_diff]
+    notes: Requires the delta CLI; falls back to plain unified diffs.
+  - id: GitPython
+    repo: gitpython-developers/GitPython
+    url: https://github.com/gitpython-developers/GitPython
+    subsystem: productivity
+    purpose: Diff, commit and rollback for every approved action
+    tier: 1
+    adapter: harness.integrations.productivity:GitPythonAdapter
+    implemented: true
+    mcp_tools: [harness_productivity_git_status]
+  - id: pygit2
+    repo: libgit2/pygit2
+    url: https://github.com/libgit2/pygit2
+    subsystem: productivity
+    purpose: Read-only libgit2 inspection without shelling out
+    tier: 3
+    adapter: harness.integrations.productivity:Pygit2Adapter
+    implemented: true
+    notes: Requires pygit2 (libgit2 bindings) in the core venv.
+  - id: browser-use
+    repo: browser-use/browser-use
+    url: https://github.com/browser-use/browser-use
+    subsystem: productivity
+    purpose: Autonomous browser actions for web-only workflows
+    tier: 2
+    adapter: harness.integrations.productivity:BrowserUseAdapter
+    implemented: true
+    notes: Requires browser-use in .venvs/ml-perception.
+  - id: playwright
+    repo: microsoft/playwright
+    url: https://github.com/microsoft/playwright
+    subsystem: productivity
+    purpose: Deterministic browser verification and form filling
+    tier: 2
+    adapter: harness.integrations.productivity:PlaywrightAdapter
+    implemented: true
+    notes: Requires playwright + browsers in .venvs/ml-perception.
+  - id: fastapi
+    repo: fastapi/fastapi
+    url: https://github.com/fastapi/fastapi
+    subsystem: productivity
+    purpose: Control-plane HTTP API and WebSocket transport
+    tier: 1
+    adapter: harness.integrations.productivity:FastAPIAdapter
+    implemented: true

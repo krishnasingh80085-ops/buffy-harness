@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Proactive Harness · Control Plane</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-mark">◈</span>
+      <div>
+        <div class="brand-name">Proactive Harness</div>
+        <div class="brand-sub">on Hermes Agent</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="proactive"><span>◉</span> Proactive feed</button>
+      <button class="nav-item" data-view="approvals"><span>✓</span> Approvals <em id="nav-pending" class="badge">0</em></button>
+      <button class="nav-item" data-view="integrations"><span>▦</span> Integrations <em id="nav-active" class="badge">0</em></button>
+      <button class="nav-item" data-view="governance"><span>⚖</span> Governance</button>
+      <button class="nav-item" data-view="hermes"><span>✦</span> Hermes chat</button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="port"><span>9219</span> Hermes <b id="dot-hermes" class="dot">·</b></div>
+      <div class="port"><span>9220</span> Harness UI <b class="dot ok">·</b></div>
+      <div class="port"><span>9221</span> Gateway <b id="dot-gw" class="dot">·</b></div>
+      <div class="rail-links">
+        <a href="http://127.0.0.1:9219" target="_blank" rel="noopener">Open Hermes ↗</a>
+        <a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="view-title">Proactive feed</h1>
+        <p id="view-sub" class="muted">Sense → Extract → Prioritize → Plan → Gate → Act → Verify → Learn</p>
+      </div>
+      <div class="topbar-right">
+        <span id="kill-chip" class="chip">kill switch: —</span>
+        <span id="ws-chip" class="chip live"><i></i> connecting</span>
+        <span id="budget-chip" class="chip">budget: —</span>
+      </div>
+    </header>
+
+    <div id="banner" class="banner hidden"></div>
+
+    <!-- PROACTIVE -->
+    <section class="view active" id="view-proactive">
+      <div class="stats" id="proactive-stats"></div>
+      <div class="grid two">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Live event stream</h2>
+            <div class="actions">
+              <button class="btn ghost" id="btn-tick-dry">Dry-run tick</button>
+              <button class="btn" id="btn-tick-live">Live tick</button>
+            </div>
+          </div>
+          <div class="feed" id="feed"><div class="empty">Waiting for the first event…</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Pipeline</h2><span class="mono muted" id="cycle-stamp">no cycle yet</span></div>
+          <div class="stages" id="stages"></div>
+          <div class="divider"></div>
+          <h3 class="minihead">Sensors</h3>
+          <div class="sensor-list" id="sensors"></div>
+          <div class="divider"></div>
+          <h3 class="minihead">Manual trigger</h3>
+          <p class="muted small">The scheduler runs every <b id="tick-interval">—</b>s. Triggers are queued, not forced.</p>
+          <button class="btn ghost" id="btn-trigger">Queue a cycle now</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- APPROVALS -->
+    <section class="view" id="view-approvals">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>One-tap approval &amp; diff queue</h2>
+          <div class="actions">
+            <select id="approval-filter" class="input compact">
+              <option value="pending">Pending</option>
+              <option value="all">All</option>
+              <option value="executed">Executed</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <button class="btn ghost" id="btn-approvals-refresh">Refresh</button>
+          </div>
+        </div>
+        <div id="approval-list" class="approval-list"><div class="empty">Loading…</div></div>
+      </div>
+    </section>
+
+    <!-- INTEGRATIONS -->
+    <section class="view" id="view-integrations">
+      <div class="stats" id="integration-stats"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>63-integration health matrix</h2>
+          <div class="actions">
+            <input id="integration-search" class="input" placeholder="Filter by name, subsystem, detail…" />
+            <select id="integration-filter" class="input compact">
+              <option value="">All states</option>
+              <option value="active">active</option>
+              <option value="ready-needs-config">ready-needs-config</option>
+              <option value="sidecar-stopped">sidecar-stopped</option>
+              <option value="degraded">degraded</option>
+              <option value="disabled">disabled</option>
+            </select>
+            <button class="btn ghost" id="btn-sweep">Sweep all</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="matrix">
+            <thead><tr>
+              <th>Integration</th><th>Subsystem</th><th>Tier</th><th>State</th>
+              <th>Latency</th><th>Detail</th><th></th>
+            </tr></thead>
+            <tbody id="integration-body"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </section>
+
+    <!-- GOVERNANCE -->
+    <section class="view" id="view-governance">
+      <div class="grid two">
+        <div class="panel">
+          <div class="panel-head"><h2>Kill switch</h2><span class="chip" id="kill-state">—</span></div>
+          <p class="muted small">Fails closed: when the state file is unreadable the harness refuses to act.</p>
+          <div class="kill-row">
+            <button class="btn danger" id="btn-pause">Pause all autonomous action</button>
+            <button class="btn ghost" id="btn-resume">Resume</button>
+          </div>
+          <input id="kill-reason" class="input" placeholder="Reason (recorded in the audit chain)" />
+          <div class="divider"></div>
+          <h3 class="minihead">Budget telemetry</h3>
+          <div class="meter"><div class="meter-fill" id="budget-fill"></div></div>
+          <div class="meter-meta"><span id="budget-text">—</span><span id="budget-models" class="muted small"></span></div>
+          <form id="spend-form" class="inline-form">
+            <input id="spend-amount" class="input compact" type="number" step="0.0001" min="0" placeholder="USD" />
+            <input id="spend-label" class="input" placeholder="label e.g. gpt-4o-mini turn" />
+            <button class="btn ghost" type="submit">Record spend</button>
+          </form>
+          <div class="divider"></div>
+          <h3 class="minihead">Model router</h3>
+          <div id="router-providers" class="providers"></div>
+          <pre class="mono small" id="router-preview">—</pre>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Audit chain</h2><span class="chip" id="audit-chip">—</span></div>
+          <div class="table-wrap short">
+            <table class="matrix compact-table">
+              <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
+              <tbody id="audit-body"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="divider"></div>
+          <h3 class="minihead">Roles &amp; trust</h3>
+          <div class="grid two tight">
+            <div><div class="muted small">RBAC</div><div id="roles" class="kv"></div></div>
+            <div><div class="muted small">Trust tiers</div><div id="trust" class="kv"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid two">
+        <div class="panel">
+          <div class="panel-head"><h2>Contract evals</h2><button class="btn ghost" id="btn-evals">Run suite</button></div>
+          <div id="eval-result" class="muted small">Not run in this session.</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Unified memory</h2><span class="muted small" id="memory-stats">—</span></div>
+          <form id="memory-form" class="inline-form">
+            <input id="memory-q" class="input" placeholder="Search memory, or write a note…" />
+            <button class="btn ghost" type="submit">Remember</button>
+          </form>
+          <div id="memory-rows" class="memory-rows"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HERMES -->
+    <section class="view" id="view-hermes">
+      <div class="panel flush">
+        <div class="panel-head pad">
+          <h2>Workspace Hermes Agent</h2>
+          <div class="actions">
+            <span class="muted small">127.0.0.1:9219 · isolated HERMES_HOME</span>
+            <a class="btn ghost" href="http://127.0.0.1:9219" target="_blank" rel="noopener">Open in new tab ↗</a>
+          </div>
+        </div>
+        <div id="hermes-fallback" class="banner hidden"></div>
+        <iframe id="hermes-frame" title="Hermes Agent dashboard" src="http://127.0.0.1:9219"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

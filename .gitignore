@@ -1,0 +1,17 @@
+.env
+.services/
+.venvs/
+.harness_state/
+.hermes_home/
+.sweep_tmp.json
+.pytest_cache/
+.deepeval/
+.logs/
+.harness_*.log
+.dev_*.log
+.dev_start.txt
+.gate.log
+.pytest.log
+
+# nested external clone, not part of this repo
+hermes-agent/

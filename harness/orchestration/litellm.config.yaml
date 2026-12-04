@@ -1,0 +1,31 @@
+# LiteLLM proxy config mounted by docker-compose.services.yml (service: litellm).
+# Point LITELLM_BASE_URL=http://127.0.0.1:4000 at it; the harness router then routes through
+# the proxy so spend tracking and the daily budget ceiling have a single choke point.
+#
+# The harness enforces its own HARNESS_DAILY_BUDGET_USD before every routed call, so the proxy
+# config does not need to duplicate budget limits. Keep the master key in .env as
+# LITELLM_MASTER_KEY and use the same value as LITELLM_API_KEY in the harness if you want the
+# proxy to authenticate callers.
+
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: gpt-4o
+    litellm_params:
+      model: openai/gpt-4o
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: claude-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 120
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # The proxy is bound to loopback by the compose port mapping; no cloud sync.
+  store_model_in_db: false
