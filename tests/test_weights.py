@@ -46,10 +46,30 @@ def test_base_weights_match_the_requested_scale(tmp_path):
 def test_decision_thresholds(tmp_path):
     model = PriorityModel(tmp_path / "weights.json", autonomy_weight=6.0)
 
-    assert model.decision(0.0) == "skip"
-    assert model.decision(1.0) == "propose"
-    assert model.decision(6.0) == "autonomous"
-    assert model.decision(10.0) == "autonomous"
+    assert model.decision(0.0, "work") == "skip"
+    assert model.decision(1.0, "work") == "propose"
+    assert model.decision(6.0, "work") == "autonomous"
+    assert model.decision(10.0, "work") == "autonomous"
+    assert model.decision(10.0, "bills") == "autonomous"
+    # High weight without a real signal is still not autonomy.
+    assert model.decision(10.0, "unknown") == "propose"
+    assert model.decision(10.0, "sales") == "propose"
+    assert model.decision(10.0, "inbox") == "propose"
+    assert model.decision(10.0) == "propose"
+
+
+def test_unknown_cannot_climb_into_autonomy(tmp_path):
+    model = PriorityModel(tmp_path / "weights.json", touch_window_s=0)
+
+    weight = 0.0
+    for _ in range(60):
+        weight = model.weight_for("note:noise", category="unknown")
+
+    assert weight >= model.autonomy_weight, "attention did accumulate"
+    assert model.decision(weight, "unknown") == "propose"
+    row = next(r for r in model.snapshot()["rows"] if r["key"] == "note:noise")
+    assert row["decision"] == "propose"
+    assert row["autonomy_eligible"] is False
 
 
 def test_repeated_attention_raises_weight(tmp_path):
@@ -136,7 +156,7 @@ class _Sensor:
         return list(self._observations)
 
 
-def _engine(config, sensors, autonomy_weight: float = 6.0):
+def _engine(config, sensors, autonomy_weight: float = 6.0, priority=None):
     governance = Governance(config)
     approvals = ApprovalQueue(
         config.approvals_file, diffs=governance.diffs, audit=governance.audit
@@ -148,7 +168,7 @@ def _engine(config, sensors, autonomy_weight: float = 6.0):
         return "queued"
 
     approvals.register_handler("notify", handler)
-    priority = PriorityModel(
+    priority = priority or PriorityModel(
         config.state_dir / "weights.json", autonomy_weight=autonomy_weight
     )
     engine = ProactiveEngine(
@@ -214,6 +234,33 @@ def test_unknown_text_is_not_autonomous(config):
     assert result["proposals"][0]["payload"]["weight"] == 2.0
     assert executed == []
     assert result["stages"]["act"]["awaiting_approval"]
+
+
+def test_repeated_unknown_still_waits_for_approval(config):
+    priority = PriorityModel(config.state_dir / "weights.json", touch_window_s=0)
+    for _ in range(60):
+        priority.weight_for("inbox:mystery", category="unknown")
+    observations = [
+        Observation(
+            key="inbox:mystery",
+            title="Something",
+            detail="entirely unremarkable",
+            severity="info",
+            action_class="notify",
+        )
+    ]
+    engine, executed = _engine(config, [_Sensor(observations)], priority=priority)
+
+    result = asyncio.run(engine.tick(dry_run=False))
+
+    proposal = result["proposals"][0]
+    assert proposal["payload"]["category"] == "unknown"
+    assert proposal["payload"]["weight"] >= 6.0, "weight still reflects attention"
+    assert executed == []
+    act = result["stages"]["act"]
+    assert act["executed"] == []
+    assert act["awaiting_approval"]
+    assert result["stages"]["gate"]["autonomous"] == []
 
 
 def test_high_weight_file_change_still_requires_approval(config):

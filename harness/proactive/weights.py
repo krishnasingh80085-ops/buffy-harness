@@ -47,6 +47,10 @@ CATEGORY_WEIGHTS: dict[str, float] = {
 # Only an explicit work signal (repo, commit, issue, ...) earns the autonomous tier.
 DEFAULT_CATEGORY = "unknown"
 MAX_WEIGHT = 10.0
+# Only these categories may ever reach the autonomy tier. Attention can raise any
+# item's weight, but an unknown/sales/inbox item that has merely been seen many
+# times does not become a real work signal, so it stays at the approval tier.
+AUTONOMOUS_CATEGORIES = frozenset({"bills", "security", "work"})
 FREQ_STEP = 1.5  # weight added per doubling of touches
 FREQ_CAP = 6.0  # frequency can add at most this much
 ENGAGEMENT_CAP = 3.0
@@ -257,11 +261,16 @@ class PriorityModel:
                 self._save()
         return self.score(entry, now)
 
-    def decision(self, weight: float) -> str:
-        """``skip`` (not worth it), ``propose`` (ask) or ``autonomous`` (act)."""
+    def decision(self, weight: float, category: str = "") -> str:
+        """``skip`` (not worth it), ``propose`` (ask) or ``autonomous`` (act).
+
+        Autonomy needs both a high weight *and* a category that is a real signal.
+        A missing or unrecognised category can never be autonomous, so repeated
+        touches cannot promote noise into unsupervised action.
+        """
         if weight < self.propose_floor:
             return "skip"
-        if weight >= self.autonomy_weight:
+        if weight >= self.autonomy_weight and category in AUTONOMOUS_CATEGORIES:
             return "autonomous"
         return "propose"
 
@@ -298,7 +307,11 @@ class PriorityModel:
                 "touches": entry.touches,
                 "approvals": entry.approvals,
                 "rejections": entry.rejections,
-                "decision": self.decision(self.score(entry, now)),
+                "decision": self.decision(
+                    self.score(entry, now), entry.category or DEFAULT_CATEGORY
+                ),
+                "autonomy_eligible": (entry.category or DEFAULT_CATEGORY)
+                in AUTONOMOUS_CATEGORIES,
                 "last_seen": entry.last_seen,
             }
             for entry in self._entries.values()

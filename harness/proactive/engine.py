@@ -165,7 +165,7 @@ class ProactiveEngine:
                         "category": o.category,
                         "severity": o.severity,
                         "weight": o.weight,
-                        "decision": self.priority.decision(o.weight),
+                        "decision": self.priority.decision(o.weight, o.category),
                     }
                     for o in novel
                 ],
@@ -209,7 +209,8 @@ class ProactiveEngine:
                         "weight": proposal.payload.get("weight", 0),
                         "category": proposal.payload.get("category", ""),
                         "autonomous": self.priority.decision(
-                            float(proposal.payload.get("weight", 0) or 0)
+                            float(proposal.payload.get("weight", 0) or 0),
+                            str(proposal.payload.get("category", "")),
                         ) == "autonomous",
                     },
                     source="proactive",
@@ -231,7 +232,10 @@ class ProactiveEngine:
                 "autonomous": [
                     p.id for p in planned
                     if not p.change_set_id
-                    and self.priority.decision(float(p.payload.get("weight", 0) or 0)) == "autonomous"
+                    and self.priority.decision(
+                        float(p.payload.get("weight", 0) or 0),
+                        str(p.payload.get("category", "")),
+                    ) == "autonomous"
                 ],
                 # Staged edits always need a human, whatever the weight says.
                 "file_changes_need_approval": [p.id for p in planned if p.change_set_id],
@@ -248,7 +252,8 @@ class ProactiveEngine:
             if gate["acting_allowed"]:
                 for proposal in planned:
                     weight = float(proposal.payload.get("weight", 0) or 0)
-                    if self.priority.decision(weight) == "autonomous":
+                    category = str(proposal.payload.get("category", ""))
+                    if self.priority.decision(weight, category) == "autonomous":
                         if proposal.change_set_id:
                             # Applying file changes is never autonomous, even at
                             # weight 10: the operator sees the diff and approves.
