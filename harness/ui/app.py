@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from harness.core.config import get_config
+from harness.core.event_relay import forward_journal, journal_writer
 from harness.core.events import bus as event_bus
 from harness.runtime import Harness
 
@@ -46,6 +47,7 @@ def create_app(harness: Harness | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        relay_task: asyncio.Task[None] | None = None
         if state["harness"] is None:
             try:
                 state["harness"] = Harness(get_config())
@@ -58,9 +60,20 @@ def create_app(harness: Harness | None = None) -> FastAPI:
             except Exception as exc:  # noqa: BLE001
                 state["error"] = f"harness start failed: {type(exc).__name__}: {exc}"
         app.state.harness_state = state
+        # Gateway events arrive through the shared journal; republish them on this
+        # process's bus so they reach the WebSocket feed and /api/proactive.
+        relay_task = asyncio.create_task(
+            forward_journal(journal_writer(get_config().state_dir), event_bus)
+        )
         try:
             yield
         finally:
+            if relay_task is not None:
+                relay_task.cancel()
+                try:
+                    await relay_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
             if state["harness"] is not None:
                 try:
                     await asyncio.wait_for(state["harness"].stop(), timeout=10)

@@ -79,6 +79,11 @@ class HarnessConfig:
         return self.state_dir / "audit.jsonl"
 
     @property
+    def events_file(self) -> Path:
+        """Cross-process event journal shared by the gateway and the UI feed."""
+        return self.state_dir / "events.jsonl"
+
+    @property
     def budget_file(self) -> Path:
         return self.state_dir / "budget.json"
 

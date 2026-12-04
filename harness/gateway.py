@@ -27,6 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from harness.core.config import HarnessConfig, get_config
+from harness.core.event_relay import journal_writer, record_for
 from harness.mcp_servers.http import build_mcp_router
 from harness.orchestration.bridge import TOOLS
 from harness.runtime import Harness
@@ -124,15 +125,17 @@ def create_gateway(harness: Harness | None = None) -> FastAPI:
         name = f"{source}-{int(time.time())}-{uuid.uuid4().hex[:6]}.json"
         path = inbox / name
         path.write_text(json.dumps(envelope, indent=2, default=str), encoding="utf-8")
+        feed_event = {"source": source, "file": name, "bytes": len(raw)}
         if state["harness"] is not None:
             try:
-                state["harness"].bus.publish(
-                    "gateway.webhook",
-                    {"source": source, "file": name, "bytes": len(raw)},
-                    source="gateway",
-                )
+                state["harness"].bus.publish("gateway.webhook", feed_event, source="gateway")
             except Exception:  # noqa: BLE001
                 pass
+        # The UI runs in its own process with its own bus; the shared journal is how this
+        # event reaches its live feed.
+        journal_writer(Path(cfg.state_dir)).append(
+            record_for("gateway.webhook", feed_event)
+        )
         return {"ok": True, "accepted": path.name, "note":
                 "queued in the proactive inbox; next sense cycle stages an approval"}
 

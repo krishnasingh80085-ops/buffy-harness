@@ -24,8 +24,10 @@ import asyncio
 import importlib.util
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -319,6 +321,43 @@ def check_gateway(report: Report, gateway: str) -> None:
         report.fail("a2a agent card", f"{type(exc).__name__}: {exc}")
 
 
+def check_webhook_feed(report: Report, ui: str, gateway: str) -> None:
+    """A gateway webhook must reach the UI process, not just the gateway's own bus."""
+    probe = uuid.uuid4().hex[:10]
+    try:
+        status, payload = post_json(
+            gateway + "/webhook/verify", {"probe": probe, "note": "verify_ui"}, timeout=30
+        )
+    except Exception as exc:  # noqa: BLE001
+        report.fail("webhook reaches the ui feed", f"{type(exc).__name__}: {exc}")
+        return
+    accepted = (payload or {}).get("accepted") if isinstance(payload, dict) else None
+    if status != 200 or not accepted:
+        report.fail("webhook reaches the ui feed", f"status={status} payload={str(payload)[:160]}")
+        return
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            _, body, _ = get(ui + "/api/proactive", timeout=15)
+            events = json.loads(body).get("events") or []
+        except Exception:  # noqa: BLE001
+            events = []
+        for event in events:
+            event_payload = event.get("payload") or {}
+            if (
+                event.get("kind") == "gateway.webhook"
+                and event_payload.get("file") == accepted
+                and event_payload.get("source") == "verify"
+            ):
+                report.ok("webhook reaches the ui feed", f"{accepted}")
+                return
+        time.sleep(1)
+    report.fail(
+        "webhook reaches the ui feed",
+        f"{accepted} accepted by the gateway but never appeared in /api/proactive",
+    )
+
+
 def check_tui(report: Report) -> None:
     try:
         from harness.ui.tui import ApprovalsApp
@@ -377,6 +416,7 @@ def main() -> int:
     check_api(report, args.ui.rstrip("/"))
     check_ws(report, args.ui.rstrip("/"))
     check_gateway(report, args.gateway.rstrip("/"))
+    check_webhook_feed(report, args.ui.rstrip("/"), args.gateway.rstrip("/"))
     check_tui(report)
     check_playwright(report, args.ui.rstrip("/"))
 
