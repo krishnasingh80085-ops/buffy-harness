@@ -26,6 +26,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -143,8 +144,9 @@ def check_spa(report: Report, ui: str) -> None:
 
 
 def check_api(report: Report, ui: str) -> None:
+    expected_port = urllib.parse.urlparse(ui).port or 80
     checks: list[tuple[str, str, Any]] = [
-        ("health", "/api/health", lambda d: d.get("ok") is True and d.get("ports", {}).get("ui") == 9220),
+        ("health", "/api/health", lambda d: d.get("ok") is True and d.get("ports", {}).get("ui") == expected_port),
         (
             "overview",
             "/api/overview",
@@ -358,12 +360,12 @@ def check_webhook_feed(report: Report, ui: str, gateway: str) -> None:
     )
 
 
-def check_tui(report: Report) -> None:
+def check_tui(report: Report, ui: str) -> None:
     try:
         from harness.ui.tui import ApprovalsApp
 
         async def run() -> None:
-            app = ApprovalsApp("http://127.0.0.1:9220")
+            app = ApprovalsApp(ui)
             async with app.run_test() as pilot:
                 await pilot.pause()
                 assert app.query_one("#list") is not None
@@ -417,7 +419,7 @@ def main() -> int:
     check_ws(report, args.ui.rstrip("/"))
     check_gateway(report, args.gateway.rstrip("/"))
     check_webhook_feed(report, args.ui.rstrip("/"), args.gateway.rstrip("/"))
-    check_tui(report)
+    check_tui(report, args.ui.rstrip("/"))
     check_playwright(report, args.ui.rstrip("/"))
 
     passed = sum(1 for row in report.rows if row[0] == "PASS")
