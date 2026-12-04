@@ -176,6 +176,20 @@ def test_integration_sensor_runs_against_real_snapshot(config, registry, tmp_pat
     assert "screenpipe" in degraded.title
 
 
+def test_autonomy_cannot_execute_staged_file_changes(queue):
+    proposal = queue.propose(
+        title="Auto edit",
+        rationale="x",
+        action_class="edit-file",
+        edits={"notes.md": "x\n"},
+    )
+    proposal.status = "approved"
+    proposal.actor = "autonomy"
+
+    with pytest.raises(PermissionError):
+        asyncio.run(queue.execute(proposal))
+
+
 def test_diff_list_ignores_backup_files(queue, workspace):
     proposal = queue.propose(
         title="Apply me",

@@ -17,7 +17,18 @@ def test_user_examples_classify_to_the_expected_categories():
     assert classify_text("Limited time sale, 50% off — unsubscribe here") == "marketing"
     assert classify_text("Quick call about our services this week") == "sales"
     assert classify_text("GitHub pull request #12 needs review") == "work"
-    assert classify_text("just a note to self") == "work"
+    # Unrecognised text is never treated as work: no autonomy by accident.
+    assert classify_text("just a note to self") == "unknown"
+
+
+def test_unknown_defaults_low_and_waits_for_approval(tmp_path):
+    model = PriorityModel(tmp_path / "weights.json")
+
+    assert model.classify("something entirely unremarkable") == "unknown"
+    assert model.weight_for(
+        "note", text="something entirely unremarkable", touch=False
+    ) == 2.0
+    assert model.decision(2.0) == "propose"
 
 
 def test_bill_wins_over_its_unsubscribe_footer():
@@ -182,6 +193,52 @@ def test_marketing_is_dropped_and_bills_act_autonomously(config):
     acted = result["stages"]["act"]["executed"]
     assert acted and acted[0]["autonomous"] is True
     assert result["stages"]["act"]["awaiting_approval"] == []
+
+
+def test_unknown_text_is_not_autonomous(config):
+    observations = [
+        Observation(
+            key="inbox:mystery",
+            title="Something",
+            detail="entirely unremarkable",
+            severity="info",
+            action_class="notify",
+        )
+    ]
+    engine, executed = _engine(config, [_Sensor(observations)])
+
+    result = asyncio.run(engine.tick(dry_run=False))
+
+    assert result["proposals"]
+    assert result["proposals"][0]["payload"]["category"] == "unknown"
+    assert result["proposals"][0]["payload"]["weight"] == 2.0
+    assert executed == []
+    assert result["stages"]["act"]["awaiting_approval"]
+
+
+def test_high_weight_file_change_still_requires_approval(config):
+    observations = [
+        Observation(
+            key="bill:power",
+            title="Electricity invoice",
+            detail="payment due Friday",
+            severity="notice",
+            action_class="edit-file",
+            category="bills",
+            edits={"note.md": "paid\n"},
+        )
+    ]
+    engine, executed = _engine(config, [_Sensor(observations)])
+
+    result = asyncio.run(engine.tick(dry_run=False))
+
+    assert result["proposals"], "the bill is still proposed"
+    assert result["proposals"][0]["payload"]["weight"] == 10.0
+    assert executed == []
+    act = result["stages"]["act"]
+    assert act["executed"] == []
+    assert act["awaiting_approval"][0]["reason"] == "staged file changes require approval"
+    assert result["stages"]["gate"]["file_changes_need_approval"]
 
 
 def test_low_weight_item_waits_for_approval(config):

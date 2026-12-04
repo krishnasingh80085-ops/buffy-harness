@@ -230,8 +230,11 @@ class ProactiveEngine:
                 "autonomy_weight": self.priority.autonomy_weight,
                 "autonomous": [
                     p.id for p in planned
-                    if self.priority.decision(float(p.payload.get("weight", 0) or 0)) == "autonomous"
+                    if not p.change_set_id
+                    and self.priority.decision(float(p.payload.get("weight", 0) or 0)) == "autonomous"
                 ],
+                # Staged edits always need a human, whatever the weight says.
+                "file_changes_need_approval": [p.id for p in planned if p.change_set_id],
                 "reason": "dry-run requested" if dry_run else (
                     "paused" if paused_state.paused else
                     "budget exhausted" if over_budget else "open"
@@ -246,6 +249,14 @@ class ProactiveEngine:
                 for proposal in planned:
                     weight = float(proposal.payload.get("weight", 0) or 0)
                     if self.priority.decision(weight) == "autonomous":
+                        if proposal.change_set_id:
+                            # Applying file changes is never autonomous, even at
+                            # weight 10: the operator sees the diff and approves.
+                            awaiting.append({
+                                "id": proposal.id,
+                                "reason": "staged file changes require approval",
+                            })
+                            continue
                         # Weight is the operator's standing grant of autonomy; the
                         # kill switch, RBAC and budget still gate it.
                         allowed, why = self.governance.may_act_autonomously(

@@ -9,8 +9,10 @@ Every observation gets a weight from 0 to 10. The weight decides three things:
 * **how often it comes back** — high-weight items are revisited within the hour,
   low-weight ones at most a few times a day.
 
-Base weights come from the category (bills 10, security 9, work 7, ...). The signal
-that a topic matters is attention: every cycle an item survives its revisit window
+Base weights come from the category (bills 10, security 9, work 7, ...). Unrecognised
+text is ``unknown`` at 2, never ``work``: only a real work signal is allowed to reach
+the autonomous tier by default, and any action that applies file changes always needs
+a human approval regardless of weight.
 counts as a touch, repeated touches raise its weight (diminishing returns), and
 approving or rejecting similar items nudges it up or down. Boost decays when an item
 goes quiet, so stale interests fade without losing their category floor.
@@ -38,9 +40,12 @@ CATEGORY_WEIGHTS: dict[str, float] = {
     "maintenance": 2.0,
     "sales": 1.0,
     "newsletter": 1.0,
+    "unknown": 2.0,
     "marketing": 0.0,
 }
-DEFAULT_CATEGORY = "work"
+# Anything the classifier cannot tie to a real signal is low-weight and needs approval.
+# Only an explicit work signal (repo, commit, issue, ...) earns the autonomous tier.
+DEFAULT_CATEGORY = "unknown"
 MAX_WEIGHT = 10.0
 FREQ_STEP = 1.5  # weight added per doubling of touches
 FREQ_CAP = 6.0  # frequency can add at most this much
@@ -206,7 +211,9 @@ class PriorityModel:
     # -- scoring --------------------------------------------------------
     def score(self, entry: WeightEntry, now: float | None = None) -> float:
         now = time.time() if now is None else now
-        base = CATEGORY_WEIGHTS.get(entry.category or DEFAULT_CATEGORY, 5.0)
+        base = CATEGORY_WEIGHTS.get(
+            entry.category or DEFAULT_CATEGORY, CATEGORY_WEIGHTS[DEFAULT_CATEGORY]
+        )
         if base <= 0.0:
             return 0.0
         frequency = min(FREQ_CAP, FREQ_STEP * math.log2(1 + max(0, entry.touches)))

@@ -191,6 +191,12 @@ class ApprovalQueue:
     async def execute(self, proposal: Proposal) -> Proposal:
         if proposal.status not in ("approved", "executed"):
             raise ValueError(f"proposal {proposal.id} is {proposal.status}, not approved")
+        if proposal.change_set_id and proposal.actor == "autonomy":
+            # Defence in depth: the loop already routes staged edits to approval,
+            # and this refuses any future caller that tries to bypass that.
+            raise PermissionError(
+                f"proposal {proposal.id} applies file changes and requires human approval"
+            )
         handler = self._handlers.get(proposal.action_class)
         try:
             if proposal.change_set_id and self.diffs is not None:

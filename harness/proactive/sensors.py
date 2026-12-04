@@ -80,7 +80,7 @@ class TimerSensor:
                     severity=str(timer.get("severity", "notice")),
                     action_class=str(timer.get("action_class", "notify")),
                     source="timers",
-                    category=str(timer.get("category", "work")),
+                    category=str(timer.get("category", "unknown")),
                     payload={"timer": timer.get("id"), "every_seconds": every},
                 )
             )
