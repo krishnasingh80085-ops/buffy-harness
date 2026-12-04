@@ -176,6 +176,21 @@ def test_integration_sensor_runs_against_real_snapshot(config, registry, tmp_pat
     assert "screenpipe" in degraded.title
 
 
+def test_diff_list_ignores_backup_files(queue, workspace):
+    proposal = queue.propose(
+        title="Apply me",
+        rationale="x",
+        action_class="edit-file",
+        edits={"notes.md": "changed\n"},
+    )
+    asyncio.run(queue.decide(proposal.id, approve=True))
+
+    rows = queue.diffs.list()
+
+    assert [row["id"] for row in rows] == [proposal.change_set_id]
+    assert (workspace / "notes.md").read_text(encoding="utf-8") == "changed\n"
+
+
 def test_propose_with_edits_requires_diff_manager(tmp_path):
     bare = ApprovalQueue(tmp_path / "approvals.json")
     with pytest.raises(RuntimeError):

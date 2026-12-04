@@ -124,11 +124,20 @@ class DiffManager:
 
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
-        for path in sorted(self.store.glob("cs-*.json"), reverse=True)[:limit]:
+        # ``apply`` writes ``cs-<id>.backup.json`` next to the change set; those files
+        # hold the original file contents and are not change sets themselves.
+        files = [
+            path
+            for path in sorted(self.store.glob("cs-*.json"), reverse=True)
+            if not path.name.endswith(".backup.json")
+        ]
+        for path in files[:limit]:
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 continue
+            if not isinstance(raw, dict) or "id" not in raw or "title" not in raw:
+                continue  # a stray or partial file must not take the panel down
             cs = ChangeSet(
                 id=raw["id"], title=raw["title"],
                 changes=[FileChange(**c) for c in raw.get("changes", [])],
