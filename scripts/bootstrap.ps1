@@ -82,7 +82,17 @@ if (-not $SkipDeps) {
     Step "core dependencies (Hermes + harness adapters)"
     & $Py -m pip install --quiet --upgrade pip wheel | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
-    & $Py -m pip install --quiet -e "$HermesSrc[web]"
+    # hermes-agent pins Pillow==13.0.0 (3.14+) while browser-harness pins pillow==12.3.0;
+    # that conflict is resolved only through the [tool.uv] overrides in its pyproject, so
+    # plain pip cannot install it on Python 3.14. Use uv with the Pillow override.
+    $OverrideFile = Join-Path ([System.IO.Path]::GetTempPath()) "hermes-pillow-override.txt"
+    Set-Content -Path $OverrideFile -Value "Pillow==13.0.0" -Encoding utf8
+    $Uv = Get-Command uv -ErrorAction SilentlyContinue
+    if ($Uv) {
+        & $Uv.Source pip install --quiet --python $Py -e "$HermesSrc[web]" --override $OverrideFile
+    } else {
+        & $Py -m pip install --quiet -e "$HermesSrc[web]"
+    }
     if ($LASTEXITCODE -ne 0) { throw "installing Hermes failed" }
     & $Py -m pip install --quiet fastapi uvicorn httpx websockets pyyaml python-dotenv tenacity apscheduler `
         sqlglot dateparser icalendar GitPython apprise textual prometheus-client casbin trafilatura `
