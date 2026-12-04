@@ -140,7 +140,15 @@ if [ "$SKIP_DEPS" = "0" ]; then
   HERMES_OVERRIDE="${TMPDIR:-/tmp}/hermes-pillow-override.txt"
   printf 'Pillow==13.0.0\n' > "$HERMES_OVERRIDE"
   if command -v uv >/dev/null 2>&1; then
-    uv pip install --quiet --python "$PY" -e "$HERMES_SRC[web]" --override "$HERMES_OVERRIDE"
+    # uv is a native Windows binary: on Git Bash it cannot resolve MSYS paths
+    # (/tmp/buffy-verify becomes C:\tmp\buffy-verify), so hand it Windows paths.
+    uv_src="$HERMES_SRC"
+    uv_py="$PY"
+    if command -v cygpath >/dev/null 2>&1; then
+      uv_src="$(cygpath -w "$HERMES_SRC")"
+      uv_py="$(cygpath -w "$PY")"
+    fi
+    uv pip install --quiet --python "$uv_py" -e "$uv_src[web]" --override "$HERMES_OVERRIDE"
   else
     "$PY" -m pip install --quiet -e "$HERMES_SRC[web]"
   fi
