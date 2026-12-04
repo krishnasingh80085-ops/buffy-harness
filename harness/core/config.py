@@ -122,19 +122,24 @@ def get_config(reload: bool = False) -> HarnessConfig:
     if _cached is not None and not reload:
         return _cached
     _load_dotenv(WORKSPACE_ROOT / ".env")
-    workspace = Path(os.environ.get("HARNESS_WORKSPACE", WORKSPACE_ROOT)).resolve()
-    home = Path(os.environ.get("HERMES_HOME", workspace / ".hermes_home")).resolve()
+
+    # The shipped .env template leaves these blank; an empty value must mean
+    # "use the default", never "resolve to the current directory".
+    def env_path(name: str, default: Path) -> Path:
+        raw = os.environ.get(name, "").strip()
+        return Path(raw).resolve() if raw else Path(default).resolve()
+
+    workspace = env_path("HARNESS_WORKSPACE", WORKSPACE_ROOT)
+    home = env_path("HERMES_HOME", workspace / ".hermes_home")
     cfg = HarnessConfig(
         workspace=workspace,
         hermes_home=home,
-        state_dir=Path(os.environ.get("HARNESS_STATE_DIR", workspace / ".harness_state")),
-        registry_path=Path(
-            os.environ.get("HARNESS_REGISTRY", workspace / "harness" / "registry.yaml")
-        ),
+        state_dir=env_path("HARNESS_STATE_DIR", workspace / ".harness_state"),
+        registry_path=env_path("HARNESS_REGISTRY", workspace / "harness" / "registry.yaml"),
         hermes_port=_env_int("HARNESS_HERMES_PORT", 9219),
         ui_port=_env_int("HARNESS_UI_PORT", 9220),
         gateway_port=_env_int("HARNESS_GATEWAY_PORT", 9221),
-        host=os.environ.get("HARNESS_HOST", "127.0.0.1"),
+        host=os.environ.get("HARNESS_HOST", "").strip() or "127.0.0.1",
         adapter_timeout_s=float(os.environ.get("HARNESS_ADAPTER_TIMEOUT", "8")),
         health_interval_s=float(os.environ.get("HARNESS_HEALTH_INTERVAL", "15")),
         daily_budget_usd=float(os.environ.get("HARNESS_DAILY_BUDGET_USD", "5")),
